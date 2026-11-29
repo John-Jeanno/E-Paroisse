@@ -36,6 +36,7 @@ import {
 } from '../api/messagingService';
 import { getQueuedMutations, subscribeOutbox } from '../api/offlineService';
 import { readOfflineDraft, writeOfflineDraft } from '../api/offlineStorage';
+import { fetchProfile } from '../api/profileService';
 import { getToken } from '../api/tokenStorage';
 import { getConnectivity } from '../api/connectivityState';
 import VoiceMessagePlayer from '../components/VoiceMessagePlayer';
@@ -88,6 +89,7 @@ export default function MessagingScreen({ route }: Props) {
     const [recordedAudioDuration, setRecordedAudioDuration] = useState(0);
     const [status, setStatus] = useState('');
     const [loadingContacts, setLoadingContacts] = useState(false);
+    const [isStaff, setIsStaff] = useState(false);
     const [sendingVoice, setSendingVoice] = useState(false);
     const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
     const recorderState = useAudioRecorderState(recorder, 250);
@@ -207,6 +209,20 @@ export default function MessagingScreen({ route }: Props) {
 
     useEffect(() => {
         let current = true;
+        fetchProfile()
+            .then((profile) => {
+                if (current) setIsStaff(profile.is_staff);
+            })
+            .catch(() => {
+                if (current) setStatus('Impossible de vérifier les autorisations du compte.');
+            });
+        return () => {
+            current = false;
+        };
+    }, []);
+
+    useEffect(() => {
+        let current = true;
         fetchParishEntities()
             .then((items) => {
                 if (current) {
@@ -262,6 +278,10 @@ export default function MessagingScreen({ route }: Props) {
     }, [contacts, route.params?.contactId]);
 
     const handleSend = async () => {
+        if (conversationType === 'entity' && !isStaff) {
+            setStatus('Seuls les administrateurs peuvent envoyer un message aux entités paroissiales.');
+            return;
+        }
         if (conversationType === 'person' && !recipient) {
             setStatus('Recherchez puis sélectionnez un destinataire.');
             return;
@@ -338,6 +358,10 @@ export default function MessagingScreen({ route }: Props) {
     }, [finishVoiceRecording, recorderState.durationMillis, recorderState.isRecording]);
 
     const toggleVoiceRecording = async () => {
+        if (conversationType === 'entity' && !isStaff) {
+            setStatus('Seuls les administrateurs peuvent envoyer un message aux entités paroissiales.');
+            return;
+        }
         if (recorderState.isRecording) {
             await finishVoiceRecording();
             return;
@@ -478,7 +502,9 @@ export default function MessagingScreen({ route }: Props) {
                 <>
                     <Text style={[styles.sectionLabel, { color: theme.text }]}>Entités paroissiales</Text>
                     <Text style={[styles.entityHint, { color: theme.text }]}>
-                        Sélectionnez une ou plusieurs entités pour leur envoyer le même message.
+                        {isStaff
+                            ? 'Sélectionnez une ou plusieurs entités pour leur envoyer le même message.'
+                            : 'Consultez les messages des entités auxquelles vous appartenez. Seuls les administrateurs peuvent écrire dans cet espace.'}
                     </Text>
                     <FlatList
                         data={entities}
@@ -512,7 +538,9 @@ export default function MessagingScreen({ route }: Props) {
                         }
                     />
                     <Text style={[styles.recipient, { color: theme.primary }]}>
-                        Message destiné à : {selectedEntityNames.length ? selectedEntityNames.join(', ') : 'aucune entité'}
+                        {isStaff ? 'Message destiné à' : 'Entité consultée'} : {selectedEntityNames.length
+                            ? selectedEntityNames.join(', ')
+                            : 'aucune entité'}
                     </Text>
                 </>
             )}
@@ -570,57 +598,59 @@ export default function MessagingScreen({ route }: Props) {
                     )) : <Text style={{ color: theme.text }}>Aucun message pour les entités sélectionnées.</Text>
                 )}
             </ScrollView>
-            <View style={[styles.composer, { borderColor: theme.accent, backgroundColor: theme.card }]}>
-                <TextInput
-                    accessibilityLabel={conversationType === 'person' ? 'Votre message privé' : 'Votre message à l’entité'}
-                    style={[styles.messageInput, { borderColor: theme.accent, color: theme.text }]}
-                    placeholder="Écrire un message…"
-                    placeholderTextColor="#999"
-                    value={body}
-                    onChangeText={setBody}
-                    multiline
-                    editable={!sendingVoice && !recorderState.isRecording}
-                />
-                <View style={styles.composerActions}>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={recorderState.isRecording ? 'Arrêter l’enregistrement vocal' : 'Enregistrer un message vocal'}
-                        disabled={sendingVoice}
-                        onPress={() => void toggleVoiceRecording()}
-                        style={[styles.composerButton, { backgroundColor: recorderState.isRecording ? '#b42318' : theme.accent }]}
-                    >
-                        {sendingVoice
-                            ? <ActivityIndicator color="#fff" />
-                            : (
-                                <>
-                                    <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+            {conversationType === 'person' || isStaff ? (
+                <View style={[styles.composer, { borderColor: theme.accent, backgroundColor: theme.card }]}>
+                    <TextInput
+                        accessibilityLabel={conversationType === 'person' ? 'Votre message privé' : 'Votre message à l’entité'}
+                        style={[styles.messageInput, { borderColor: theme.accent, color: theme.text }]}
+                        placeholder="Écrire un message…"
+                        placeholderTextColor="#999"
+                        value={body}
+                        onChangeText={setBody}
+                        multiline
+                        editable={!sendingVoice && !recorderState.isRecording}
+                    />
+                    <View style={styles.composerActions}>
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={recorderState.isRecording ? 'Arrêter l’enregistrement vocal' : 'Enregistrer un message vocal'}
+                            disabled={sendingVoice}
+                            onPress={() => void toggleVoiceRecording()}
+                            style={[styles.composerButton, { backgroundColor: recorderState.isRecording ? '#b42318' : theme.accent }]}
+                        >
+                            {sendingVoice
+                                ? <ActivityIndicator color="#fff" />
+                                : (
+                                    <>
+                                        <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+                                            {recorderState.isRecording ? (
+                                                <Path d="M7 7h10v10H7z" fill="#fff" />
+                                            ) : (
+                                                <>
+                                                    <Path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="#fff" strokeWidth={2} />
+                                                    <Path d="M19 11a7 7 0 0 1-14 0M12 18v3m-4 0h8" stroke="#fff" strokeWidth={2} strokeLinecap="round" />
+                                                </>
+                                            )}
+                                        </Svg>
                                         {recorderState.isRecording ? (
-                                            <Path d="M7 7h10v10H7z" fill="#fff" />
-                                        ) : (
-                                            <>
-                                                <Path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" stroke="#fff" strokeWidth={2} />
-                                                <Path d="M19 11a7 7 0 0 1-14 0M12 18v3m-4 0h8" stroke="#fff" strokeWidth={2} strokeLinecap="round" />
-                                            </>
-                                        )}
-                                    </Svg>
-                                    {recorderState.isRecording ? (
-                                        <Text style={styles.composerButtonText}>{Math.floor(recorderState.durationMillis / 1000)}s</Text>
-                                    ) : null}
-                                </>
-                            )}
-                    </Pressable>
-                    <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="Envoyer le message"
-                        disabled={sendingVoice || recorderState.isRecording || (!body.trim() && !recordedAudioUri)}
-                        onPress={() => void handleSend()}
-                        style={[styles.composerButton, { backgroundColor: theme.primary }]}
-                    >
-                        <Text style={styles.composerButtonText}>Envoyer</Text>
-                    </Pressable>
+                                            <Text style={styles.composerButtonText}>{Math.floor(recorderState.durationMillis / 1000)}s</Text>
+                                        ) : null}
+                                    </>
+                                )}
+                        </Pressable>
+                        <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel="Envoyer le message"
+                            disabled={sendingVoice || recorderState.isRecording || (!body.trim() && !recordedAudioUri)}
+                            onPress={() => void handleSend()}
+                            style={[styles.composerButton, { backgroundColor: theme.primary }]}
+                        >
+                            <Text style={styles.composerButtonText}>Envoyer</Text>
+                        </Pressable>
+                    </View>
                 </View>
-            </View>
-            {recordedAudioUri ? (
+            ) : null}
+            {recordedAudioUri && (conversationType === 'person' || isStaff) ? (
                 <View style={[styles.voiceDraft, { borderColor: theme.accent, backgroundColor: theme.card }]}>
                     <Text style={{ color: theme.text, fontWeight: '700' }}>
                         Aperçu du vocal · {Math.max(1, Math.ceil(recordedAudioDuration / 1000))} s

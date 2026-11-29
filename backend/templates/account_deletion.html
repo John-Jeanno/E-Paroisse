@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suppression du compte — E-Paroisse</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 0; padding: 2rem 1rem; color: #202124; background: #f7f8fa; }
+    main { max-width: 42rem; margin: 0 auto; padding: 2rem; background: white; border-radius: 12px; }
+    h1 { line-height: 1.2; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input, button { box-sizing: border-box; width: 100%; padding: .8rem; margin-top: .35rem; font: inherit; }
+    button { margin-top: 1.25rem; color: white; background: #9b1c31; border: 0; border-radius: 6px; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    #result { margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Suppression de votre compte E-Paroisse</h1>
+    <p>Pour supprimer votre compte, confirmez votre identité avec le numéro de téléphone et le mot de passe utilisés dans l’application. La suppression du compte et des données personnelles qui lui sont liées est immédiate et irréversible.</p>
+    <p>Les demandes personnelles, messages, fichiers audio, notifications et données de quiz liés au compte sont supprimés. Les documents officiels de la paroisse et les dossiers de workflow nécessaires à son fonctionnement peuvent être conservés, mais leur lien avec votre compte est supprimé.</p>
+    <p>Les copies de sauvegarde sont conservées selon la politique de rétention de l’infrastructure, puis supprimées automatiquement.</p>
+    <form id="deletion-form" method="post" action="/api/auth/account-deletion/">
+      <label for="phone-number">Numéro de téléphone</label>
+      <input id="phone-number" name="phone_number" type="tel" autocomplete="username" required>
+      <label for="password">Mot de passe</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button id="submit-button" type="submit">Supprimer définitivement mon compte</button>
+    </form>
+    <p id="result" role="status" aria-live="polite"></p>
+
+    <hr>
+    <h2>English</h2>
+    <p>To delete your E-Paroisse account, verify your identity with the phone number and password used in the app. Account deletion and removal of linked personal data are immediate and irreversible.</p>
+    <p>Personal requests, messages, audio files, notifications and quiz data linked to the account are deleted. Official parish documents and workflow records needed for parish operations may be retained, but their association with your account is removed.</p>
+    <p>Backup copies are retained according to the infrastructure retention policy and then automatically deleted.</p>
+  </main>
+  <script>
+    const form = document.getElementById('deletion-form');
+    const button = document.getElementById('submit-button');
+    const result = document.getElementById('result');
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      button.disabled = true;
+      result.textContent = 'Suppression en cours…';
+      const formData = new FormData(form);
+
+      let response;
+      try {
+        response = await fetch('/api/auth/account-deletion/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            phone_number: formData.get('phone_number'),
+            password: formData.get('password'),
+          }),
+        });
+      } catch {
+        result.textContent = 'Impossible de contacter le service. Vérifiez votre connexion et réessayez.';
+        button.disabled = false;
+        return;
+      }
+      if (response.ok) {
+        form.reset();
+        result.textContent = 'Votre compte et les données personnelles associées ont été supprimés.';
+      } else {
+        let detail = '';
+        try {
+          const data = await response.json();
+          detail = typeof data.detail === 'string' ? data.detail : '';
+        } catch {
+          detail = '';
+        }
+        result.textContent = detail || `La demande a échoué (erreur ${response.status}). Veuillez réessayer.`;
+      }
+      button.disabled = false;
+    });
+  </script>
+</body>
+</html>

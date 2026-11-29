@@ -27,6 +27,9 @@ documents/
 **/.cxx/
 mobile/android/**/build/
 *.keystore
+*.jks
+*.p12
+mobile/android/keystore.properties
 mobile/ios/Pods/
 mobile/ios/build/
 mobile/dist/

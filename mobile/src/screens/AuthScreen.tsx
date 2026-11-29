@@ -8,6 +8,7 @@ import { fetchGroups } from '../api/groupService';
 import { getToken, setToken } from '../api/tokenStorage';
 import { useTheme } from '../theme/LiturgicalTheme';
 import useResponsiveLayout from '../hooks/useResponsiveLayout';
+import PrivacyPolicyLink from '../components/PrivacyPolicyLink';
 import Svg, { Path } from 'react-native-svg';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Auth'>;
@@ -32,6 +33,8 @@ export default function AuthScreen({ navigation }: Props) {
     const [firstName, setFirstName] = useState('');
     const [lastName, setLastName] = useState('');
     const [phone, setPhone] = useState('');
+    const [email, setEmail] = useState('');
+    const [resetMethod, setResetMethod] = useState<'phone' | 'email'>('phone');
     const [selectedEntityNames, setSelectedEntityNames] = useState<string[]>([]);
     const [membershipOptions, setMembershipOptions] = useState(defaultMembershipOptions);
     const [membershipListVisible, setMembershipListVisible] = useState(false);
@@ -133,6 +136,7 @@ export default function AuthScreen({ navigation }: Props) {
                     phone_number: requestPhone,
                     parish_entity_names: selectedEntityNames,
                     group_name: selectedEntityNames[0],
+                    email: email.trim().toLowerCase(),
                     password,
                 }
                 : { phone_number: requestPhone, password };
@@ -146,15 +150,19 @@ export default function AuthScreen({ navigation }: Props) {
     };
 
     const handlePasswordResetRequest = async () => {
-        const requestPhone = formatPhoneForRequest(phone);
-        if (!requestPhone) {
-            setMessage('Renseignez le numéro de téléphone utilisé lors de votre inscription.');
+        const destination = resetMethod === 'email'
+            ? email.trim().toLowerCase()
+            : formatPhoneForRequest(phone);
+        if (!destination) {
+            setMessage(resetMethod === 'email'
+                ? 'Renseignez l’adresse e-mail associée à votre compte.'
+                : 'Renseignez le numéro de téléphone utilisé lors de votre inscription.');
             return;
         }
 
         try {
             const response = await apiClient.post('/auth/password-reset/request/', {
-                phone_number: requestPhone,
+                ...(resetMethod === 'email' ? { email: destination } : { phone_number: destination }),
             });
             setResetRequested(true);
             if (response.data.otp_code) {
@@ -169,15 +177,17 @@ export default function AuthScreen({ navigation }: Props) {
     };
 
     const handlePasswordResetConfirm = async () => {
-        const requestPhone = formatPhoneForRequest(phone);
-        if (!otpCode.trim() || newPassword.length < 6) {
+        const destination = resetMethod === 'email'
+            ? email.trim().toLowerCase()
+            : formatPhoneForRequest(phone);
+        if (!destination || !otpCode.trim() || newPassword.length < 6) {
             setMessage('Saisissez le code reçu et un nouveau mot de passe de 6 caractères minimum.');
             return;
         }
 
         try {
             const response = await apiClient.post('/auth/password-reset/confirm/', {
-                phone_number: requestPhone,
+                ...(resetMethod === 'email' ? { email: destination } : { phone_number: destination }),
                 otp_code: otpCode.trim(),
                 new_password: newPassword,
             });
@@ -199,6 +209,7 @@ export default function AuthScreen({ navigation }: Props) {
         setOtpCode('');
         setNewPassword('');
         setResetRequested(false);
+        setResetMethod('phone');
         setPasswordVisible(false);
         setMembershipListVisible(false);
     };
@@ -211,6 +222,7 @@ export default function AuthScreen({ navigation }: Props) {
                 <Text style={[styles.subtitle, { color: theme.text }]}>
                     {mode === 'login' ? 'Connexion' : mode === 'register' ? 'Créer un compte' : 'Mot de passe oublié'}
                 </Text>
+                <PrivacyPolicyLink color={theme.primary} />
                 {mode !== 'forgot' ? (
                     <View style={[styles.modeRow, { borderColor: theme.accent }]}>
                         <Pressable onPress={() => switchMode('login')} style={[styles.modeButton, mode === 'login' && { backgroundColor: theme.primary }]}>
@@ -222,7 +234,9 @@ export default function AuthScreen({ navigation }: Props) {
                     </View>
                 ) : (
                     <Text style={[styles.message, { color: theme.text }]}>
-                        Saisissez votre numéro inscrit pour recevoir un code de vérification.
+                        {resetMethod === 'email'
+                            ? 'Saisissez l’adresse e-mail associée à votre compte pour recevoir un code.'
+                            : 'Saisissez votre numéro inscrit pour recevoir un code de vérification.'}
                     </Text>
                 )}
                 {mode === 'register' ? (
@@ -231,16 +245,67 @@ export default function AuthScreen({ navigation }: Props) {
                         <TextInput style={[styles.input, { borderColor: theme.primary, color: theme.text }]} placeholder="Nom" placeholderTextColor="#999" value={lastName} onChangeText={setLastName} />
                     </>
                 ) : null}
-                <TextInput
-                    style={[styles.input, { borderColor: theme.primary, color: theme.text }]}
-                    placeholder="N° Tel"
-                    placeholderTextColor="#999"
-                    keyboardType="phone-pad"
-                    value={phone}
-                    onChangeText={(value) => setPhone(normalizePhone(value))}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                />
+                {mode === 'forgot' && !resetRequested ? (
+                    <View style={[styles.modeRow, { borderColor: theme.accent }]}>
+                        <Pressable
+                            onPress={() => {
+                                setResetMethod('phone');
+                                setResetRequested(false);
+                                setMessage('');
+                            }}
+                            style={[styles.modeButton, resetMethod === 'phone' && { backgroundColor: theme.primary }]}
+                        >
+                            <Text style={[styles.modeButtonText, { color: resetMethod === 'phone' ? '#fff' : theme.primary }]}>Par WhatsApp</Text>
+                        </Pressable>
+                        <Pressable
+                            onPress={() => {
+                                setResetMethod('email');
+                                setResetRequested(false);
+                                setMessage('');
+                            }}
+                            style={[styles.modeButton, resetMethod === 'email' && { backgroundColor: theme.primary }]}
+                        >
+                            <Text style={[styles.modeButtonText, { color: resetMethod === 'email' ? '#fff' : theme.primary }]}>Par e-mail</Text>
+                        </Pressable>
+                    </View>
+                ) : null}
+                {mode !== 'forgot' || resetMethod === 'phone' ? (
+                    <TextInput
+                        style={[styles.input, { borderColor: theme.primary, color: theme.text }]}
+                        placeholder="N° Tel"
+                        placeholderTextColor="#999"
+                        keyboardType="phone-pad"
+                        value={phone}
+                        onChangeText={(value) => setPhone(normalizePhone(value))}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                    />
+                ) : (
+                    <TextInput
+                        style={[styles.input, { borderColor: theme.primary, color: theme.text }]}
+                        placeholder="Adresse e-mail"
+                        placeholderTextColor="#999"
+                        keyboardType="email-address"
+                        value={email}
+                        onChangeText={setEmail}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                    />
+                )}
+                {mode === 'register' ? (
+                    <TextInput
+                        style={[styles.input, { borderColor: theme.primary, color: theme.text }]}
+                        placeholder="Adresse e-mail (facultatif, pour récupérer le mot de passe)"
+                        placeholderTextColor="#999"
+                        keyboardType="email-address"
+                        value={email}
+                        onChangeText={setEmail}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        autoComplete="email"
+                    />
+                ) : null}
                 {mode === 'register' ? (
                     <>
                         <Pressable
@@ -346,6 +411,7 @@ export default function AuthScreen({ navigation }: Props) {
                         <Button title="Se connecter" color={theme.primary} onPress={handleSubmit} />
                         <Pressable onPress={() => {
                             setMode('forgot');
+                            setResetMethod('phone');
                             setMessage('');
                             setResetRequested(false);
                         }}>
@@ -357,7 +423,11 @@ export default function AuthScreen({ navigation }: Props) {
                 ) : resetRequested ? (
                     <Button title="Définir mon nouveau mot de passe" color={theme.primary} onPress={handlePasswordResetConfirm} />
                 ) : (
-                    <Button title="Recevoir un code de vérification" color={theme.primary} onPress={handlePasswordResetRequest} />
+                    <Button
+                        title={resetMethod === 'email' ? 'Recevoir un code par e-mail' : 'Recevoir un code par WhatsApp'}
+                        color={theme.primary}
+                        onPress={handlePasswordResetRequest}
+                    />
                 )}
                 {mode === 'forgot' ? (
                     <Pressable onPress={() => switchMode('login')}>

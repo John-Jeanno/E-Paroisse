@@ -19,7 +19,7 @@
     "@react-navigation/native": "^6.1.0",
     "@react-navigation/native-stack": "^6.9.0",
     "axios": "^1.6.0",
-    "expo": "~57.0.32",
+    "expo": "~57.0.33",
     "expo-asset": "~57.0.20",
     "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.23",

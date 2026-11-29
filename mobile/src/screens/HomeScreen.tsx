@@ -3,6 +3,7 @@ import { ActivityIndicator, NativeScrollEvent, NativeSyntheticEvent, Pressable, 
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/AppNavigator';
 import apiClient from '../api/apiClient';
+import { getLocalDateKey } from '../api/dateUtils';
 import AnnouncementMedia from '../components/AnnouncementMedia';
 import AnnouncementLinkPreview from '../components/AnnouncementLinkPreview';
 import AnnouncementComments from '../components/AnnouncementComments';
@@ -15,6 +16,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
 
 type LiturgicalReadingItem = {
     id: string;
+    date: string;
     title: string;
     content: string;
 };
@@ -80,18 +82,49 @@ export default function HomeScreen({ navigation }: Props) {
 
             await loadAnnouncementPage(1, true);
 
-            try {
-                const lectureResponse = await apiClient.get('/lectures/');
-                const lectureData = lectureResponse.data?.[0];
-                if (lectureData) {
-                    setReading(lectureData);
-                }
-            } catch {
-                setReading(null);
-            }
         };
         void loadHome();
     }, [loadAnnouncementPage]);
+
+    useEffect(() => {
+        let midnightTimeout: ReturnType<typeof setTimeout>;
+        let active = true;
+
+        const loadDailyReading = async () => {
+            const dateKey = getLocalDateKey(new Date());
+            try {
+                const response = await apiClient.get('/lectures/', { params: { date: dateKey } });
+                if (!active) return;
+                const currentReading = (response.data as LiturgicalReadingItem[]).find(
+                    (item) => item.date === dateKey,
+                );
+                setReading(currentReading ?? null);
+            } catch {
+                if (active) setReading(null);
+            }
+
+            if (active) {
+                const now = new Date();
+                const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+                midnightTimeout = setTimeout(
+                    () => { void loadDailyReading(); },
+                    midnight.getTime() - now.getTime() + 1000,
+                );
+            }
+        };
+
+        const unsubscribeFocus = navigation.addListener('focus', () => {
+            clearTimeout(midnightTimeout);
+            void loadDailyReading();
+        });
+        void loadDailyReading();
+
+        return () => {
+            active = false;
+            clearTimeout(midnightTimeout);
+            unsubscribeFocus();
+        };
+    }, [navigation]);
 
     const handleFeedScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
         const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -174,7 +207,7 @@ export default function HomeScreen({ navigation }: Props) {
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>🎮 Jeux spirituels</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('MassSchedule')}>
-                            <Text style={[styles.iconCardTitle, { color: theme.text }]}>Heures de messes</Text>
+                            <Text style={[styles.iconCardTitle, { color: theme.text }]}>Horaires de messe</Text>
                         </TouchableOpacity>
                         <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Donations')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>Dons · Wave · Orange Money</Text>

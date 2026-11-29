@@ -7,6 +7,7 @@ from io import BytesIO
 
 from django.contrib.auth.models import User
 from django.contrib.auth.models import Group, Permission
+from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, override_settings
@@ -19,6 +20,7 @@ from rest_framework.test import APIClient
 
 from backend.cors import DevelopmentCorsMiddleware
 
+from .aelf import AelfReadingUnavailable, fetch_and_cache_reading
 from .models import (
     Announcement,
     AnnouncementComment,
@@ -100,6 +102,163 @@ class NotificationGroupOrderingTests(TestCase):
         names = [group['name'] for group in response.json()]
         positions = [names.index(name) for name in ('alpha test', 'Beta test', 'Zulu test')]
         self.assertEqual(positions, sorted(positions))
+
+
+class LiturgicalReadingRefreshTests(TestCase):
+    @patch('api.aelf.urlopen')
+    def test_malformed_aelf_reading_is_reported_as_unavailable(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = b'{"informations": {}, "messes": [{"lectures": null}]}'
+
+        with self.assertRaises(AelfReadingUnavailable):
+            fetch_and_cache_reading(timezone.localdate())
+
+    def test_failed_current_fetch_does_not_return_an_outdated_reading(self):
+        today = timezone.localdate()
+        LiturgicalReading.objects.create(
+            date=today - timedelta(days=4),
+            title='mardi, 34ème semaine du Temps Ordinaire',
+            content='Anciennes lectures',
+        )
+
+        with patch(
+            'api.views.fetch_and_cache_reading',
+            side_effect=AelfReadingUnavailable('AELF indisponible'),
+        ):
+            response = APIClient().get('/api/lectures/', {'date': today.isoformat()})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), [])
+
+    def test_date_filter_returns_only_the_requested_day(self):
+        today = timezone.localdate()
+        current_reading = LiturgicalReading.objects.create(
+            date=today,
+            title='Liturgie du jour',
+            content='Lectures du jour',
+        )
+        LiturgicalReading.objects.create(
+            date=today - timedelta(days=1),
+            title='Liturgie précédente',
+            content='Anciennes lectures',
+        )
+
+        with patch('api.views.fetch_and_cache_reading', return_value=current_reading) as fetch:
+            response = APIClient().get('/api/lectures/', {'date': today.isoformat()})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['date'] for item in response.json()], [today.isoformat()])
+        fetch.assert_called_once_with(today)
+
+
+class AccountDeletionTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(username='+221771000001', password='demo123')
+        self.profile = UserProfile.objects.create(
+            user=self.user,
+            phone_number=self.user.username,
+            first_name='Amadou',
+            last_name='Diop',
+            otp_verified=True,
+        )
+        self.token, _ = Token.objects.get_or_create(user=self.user)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
+
+    def test_authenticated_deletion_requires_correct_password(self):
+        response = self.client.delete('/api/auth/account/', {'password': 'incorrect'}, format='json')
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_authenticated_deletion_removes_personal_data_and_anonymizes_official_records(self):
+        MassRequest.objects.create(
+            requester=self.profile,
+            phone=self.profile.phone_number,
+            contact_email='amadou@example.test',
+            locality='Dakar',
+            message='Intention personnelle',
+        )
+        OTPRequest.objects.create(phone_number=self.profile.phone_number, code='123456')
+        parish_document = ParishDocument.objects.create(
+            title='Courrier officiel',
+            category='administrative',
+            document_type='letter',
+            created_by=self.user,
+            reviewer=self.user,
+        )
+        workflow_event = ParishDocumentWorkflowEvent.objects.create(
+            document=parish_document,
+            action='created',
+            actor=self.user,
+        )
+
+        response = self.client.delete('/api/auth/account/', {'password': 'demo123'}, format='json')
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(MassRequest.objects.filter(phone=self.profile.phone_number).exists())
+        self.assertFalse(OTPRequest.objects.filter(phone_number=self.profile.phone_number).exists())
+        parish_document.refresh_from_db()
+        workflow_event.refresh_from_db()
+        self.assertIsNone(parish_document.created_by)
+        self.assertIsNone(parish_document.reviewer)
+        self.assertIsNone(workflow_event.actor)
+
+    def test_authenticated_deletion_removes_private_and_group_audio_files(self):
+        with tempfile.TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                group = NotificationGroup.objects.create(name='Groupe audio')
+                private_message = PrivateMessage.objects.create(
+                    sender=self.profile,
+                    recipient=self.profile,
+                    audio=SimpleUploadedFile('private.ogg', b'private audio', content_type='audio/ogg'),
+                )
+                group_message = ParishGroupMessage.objects.create(
+                    entity=group,
+                    sender=self.profile,
+                    audio=SimpleUploadedFile('group.ogg', b'group audio', content_type='audio/ogg'),
+                )
+                audio_paths = [
+                    Path(media_root) / private_message.audio.name,
+                    Path(media_root) / group_message.audio.name,
+                ]
+
+                with self.captureOnCommitCallbacks(execute=True):
+                    response = self.client.delete(
+                        '/api/auth/account/',
+                        {'password': 'demo123'},
+                        format='json',
+                    )
+
+                self.assertEqual(response.status_code, 204)
+                self.assertTrue(all(not path.exists() for path in audio_paths))
+
+    def test_public_page_is_available_and_public_endpoint_uses_credentials(self):
+        page_response = self.client.get('/account-deletion/')
+        self.client.credentials()
+        response = self.client.post(
+            '/api/auth/account-deletion/',
+            {'phone_number': self.profile.phone_number, 'password': 'incorrect'},
+            format='json',
+        )
+
+        self.assertEqual(page_response.status_code, 200)
+        self.assertContains(page_response, 'politique de rétention')
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_public_endpoint_deletes_account_after_valid_credentials(self):
+        self.client.credentials()
+
+        response = self.client.post(
+            '/api/auth/account-deletion/',
+            {'phone_number': self.profile.phone_number, 'password': 'demo123'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
 
 
 class SegmentedAnnouncementsTests(TestCase):
@@ -718,6 +877,106 @@ class PasswordResetTests(TestCase):
         self.assertEqual(OTPRequest.objects.filter(purpose='password_reset').count(), 1)
         send_otp.assert_called_once()
 
+    @override_settings(
+        DEBUG=True,
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+        DEFAULT_FROM_EMAIL='noreply@example.test',
+    )
+    def test_password_reset_email_code_is_single_use_and_revokes_old_token(self):
+        mail.outbox.clear()
+        self.user.email = 'aminata@example.test'
+        self.user.save(update_fields=['email'])
+
+        request = self.client.post('/api/auth/password-reset/request/', {
+            'email': 'AMINATA@example.test',
+        }, format='json')
+
+        self.assertEqual(request.status_code, 200)
+        self.assertNotIn('otp_code', request.json())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, ['aminata@example.test'])
+        otp_request = OTPRequest.objects.get(purpose='password_reset')
+        self.assertIn(otp_request.code, mail.outbox[0].body)
+
+        response = self.client.post('/api/auth/password-reset/confirm/', {
+            'email': 'aminata@example.test',
+            'otp_code': otp_request.code,
+            'new_password': 'nouveau123',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('nouveau123'))
+        self.assertFalse(Token.objects.filter(key=self.token.key).exists())
+        otp_request.refresh_from_db()
+        self.assertTrue(otp_request.used)
+
+    @override_settings(
+        DEBUG=True,
+        EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+        DEFAULT_FROM_EMAIL='noreply@example.test',
+    )
+    def test_password_reset_email_does_not_disclose_unknown_addresses(self):
+        mail.outbox.clear()
+        response = self.client.post('/api/auth/password-reset/request/', {
+            'email': 'unknown@example.test',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('Si cette adresse', response.json()['detail'])
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertFalse(OTPRequest.objects.filter(purpose='password_reset').exists())
+
+    @override_settings(
+        DEBUG=False,
+        EMAIL_BACKEND='django.core.mail.backends.smtp.EmailBackend',
+        EMAIL_HOST='',
+        DEFAULT_FROM_EMAIL='',
+    )
+    def test_password_reset_email_fails_closed_when_delivery_is_not_configured(self):
+        response = self.client.post('/api/auth/password-reset/request/', {
+            'email': 'aminata@example.test',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('otp_code', response.json())
+
+    def test_authenticated_user_can_add_an_email_to_their_profile(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
+
+        response = self.client.put(
+            '/api/auth/profile/',
+            {'email': 'aminata@example.test'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['email'], 'aminata@example.test')
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.email, 'aminata@example.test')
+
+    def test_public_profile_list_does_not_expose_recovery_email(self):
+        self.user.email = 'aminata@example.test'
+        self.user.save(update_fields=['email'])
+
+        response = self.client.get('/api/profils/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('email', response.json()[0])
+
+    def test_registration_accepts_an_optional_email_for_password_recovery(self):
+        response = self.client.post('/api/auth/register/', {
+            'first_name': 'Awa',
+            'last_name': 'Ndiaye',
+            'phone_number': '+221770000098',
+            'parish_entity_names': ['Simple Fidèle'],
+            'email': 'awa@example.test',
+            'password': 'secret123',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(User.objects.get(username='+221770000098').email, 'awa@example.test')
+
     def test_registration_requires_at_least_one_parish_entity(self):
         response = self.client.post('/api/auth/register/', {
             'first_name': 'Awa',
@@ -1240,6 +1499,17 @@ class PrivateMessagingTests(TestCase):
         token, _ = Token.objects.get_or_create(user=self.sender)
         self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
 
+    def test_profile_includes_authenticated_users_staff_status(self):
+        response = self.client.get('/api/auth/profile/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIs(response.json()['is_staff'], False)
+
+        self.sender.is_staff = True
+        self.sender.save(update_fields=['is_staff'])
+        response = self.client.get('/api/auth/profile/')
+        self.assertIs(response.json()['is_staff'], True)
+
     def test_user_can_send_and_read_private_message(self):
         message_data = {
             'recipient_id': self.recipient_profile.id,
@@ -1300,6 +1570,8 @@ class PrivateMessagingTests(TestCase):
             self.assertEqual(outsider_client.get(audio_path).status_code, 404)
 
     def test_parish_voice_message_is_available_only_to_entity_members(self):
+        self.sender.is_staff = True
+        self.sender.save(update_fields=['is_staff'])
         entity = NotificationGroup.objects.create(name='Chorale vocale')
         self.sender_profile.parish_entities.add(entity)
         self.recipient_profile.parish_entities.add(entity)
@@ -1488,6 +1760,8 @@ class PrivateMessagingTests(TestCase):
         self.assertEqual(profile.group.name, 'Chorale')
 
     def test_all_entities_are_available_and_messages_can_target_multiple_entities(self):
+        self.sender.is_staff = True
+        self.sender.save(update_fields=['is_staff'])
         entity, _ = NotificationGroup.objects.get_or_create(name='Choriste')
         second_entity, _ = NotificationGroup.objects.get_or_create(name='JEC')
         message_response = self.client.post('/api/messagerie/entites/messages/', {
@@ -1530,10 +1804,27 @@ class PrivateMessagingTests(TestCase):
             'entity_ids': [entity.id],
             'body': 'Message destiné à la chorale.',
         }, format='json')
-        self.assertEqual(outgoing.status_code, 201)
-        self.assertEqual(outgoing.json()[0]['entity']['name'], 'Choriste')
+        self.assertEqual(outgoing.status_code, 403)
+        self.assertEqual(ParishGroupMessage.objects.count(), 2)
+
+    def test_non_admin_cannot_send_messages_to_parish_entities(self):
+        entity = NotificationGroup.objects.create(name='Entité réservée')
+
+        response = self.client.post('/api/messagerie/entites/messages/', {
+            'entity_ids': [entity.id],
+            'body': 'Message réservé aux administrateurs.',
+        }, format='json')
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.json()['detail'],
+            'Seuls les administrateurs peuvent envoyer un message aux entités paroissiales.',
+        )
+        self.assertFalse(ParishGroupMessage.objects.exists())
 
     def test_message_can_target_more_than_twelve_entities(self):
+        self.sender.is_staff = True
+        self.sender.save(update_fields=['is_staff'])
         entities = [
             NotificationGroup.objects.create(name=f'Entité {index:02d}')
             for index in range(13)

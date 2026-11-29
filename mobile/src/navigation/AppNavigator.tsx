@@ -227,7 +227,7 @@ export default function AppNavigator() {
             <Stack.Screen name="ImageUpload" component={ImageUploadScreen} options={{ title: 'Compression d\'image' }} />
             <Stack.Screen name="LiturgicalCalendar" component={LiturgicalCalendarScreen} options={{ title: 'Calendrier liturgique' }} />
             <Stack.Screen name="MassRequests" component={MassRequestsScreen} options={{ title: 'Mes demandes' }} />
-            <Stack.Screen name="MassSchedule" component={MassScheduleScreen} options={{ title: 'Heures de messes' }} />
+            <Stack.Screen name="MassSchedule" component={MassScheduleScreen} options={{ title: 'Horaires de messe' }} />
             <Stack.Screen name="Donations" component={DonationsScreen} options={{ title: 'Dons' }} />
             <Stack.Screen name="Messaging" component={MessagingScreen} options={{ title: 'Messagerie' }} />
             <Stack.Screen name="Catechese" component={CatecheseScreen} options={{ title: 'Catéchèse' }} />

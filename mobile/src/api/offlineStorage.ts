@@ -58,6 +58,25 @@ export async function writeApiCache(key: string, value: unknown) {
     await AsyncStorage.setItem(key, JSON.stringify(value));
 }
 
+export async function clearOfflineAccountData(token: string) {
+    const accountKey = getOfflineAccountKey(token);
+    const keys = await AsyncStorage.getAllKeys();
+    const accountPrefixes = [
+        `${CACHE_PREFIX}:${accountKey}:`,
+        `${DRAFT_PREFIX}:${accountKey}:`,
+        `offline-quiz-session-v1:${accountKey}`,
+        `spiritualQuizSavedSession:${accountKey}`,
+        `spiritualQuizSavedSessionMode:${accountKey}`,
+    ];
+    const accountKeys = keys.filter((key) =>
+        accountPrefixes.some((prefix) => key.startsWith(prefix))
+        || key === outboxKey(accountKey),
+    );
+    if (accountKeys.length > 0) {
+        await AsyncStorage.multiRemove(accountKeys);
+    }
+}
+
 function outboxKey(accountKey: string) {
     return `${OUTBOX_PREFIX}:${accountKey}`;
 }

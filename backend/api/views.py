@@ -11,7 +11,7 @@ from django.http import FileResponse, Http404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.authtoken.models import Token
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -24,7 +24,7 @@ from rest_framework.throttling import AnonRateThrottle
 from .models import Announcement, AnnouncementComment, AnnouncementLike, AnnouncementShare, LiturgicalReading, MassSchedule, DonationSettings, NotificationGroup, OTPRequest, UserProfile, MassRequest, ParishNotification, PrivateMessage, ParishGroupMessage, ParishGroupReadState, QuizQuestion
 from .idempotency import idempotent
 from .otp import WhatsAppDeliveryError, is_whatsapp_otp_configured, send_whatsapp_otp
-from .aelf import fetch_and_cache_reading
+from .aelf import AelfReadingUnavailable, fetch_and_cache_reading
 from .serializers import (
     AnnouncementSerializer,
     AnnouncementCommentSerializer,
@@ -47,8 +47,10 @@ from .serializers import (
 )
 from .serializers import MassRequestSerializer
 from django.conf import settings
+from django.core.mail import send_mail
 from django.core.files.storage import FileSystemStorage
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from smtplib import SMTPException
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -127,6 +129,14 @@ class PasswordResetConfirmThrottle(AnonRateThrottle):
     scope = 'password_reset_confirm'
 
 
+def is_password_reset_email_configured():
+    if settings.EMAIL_BACKEND == 'django.core.mail.backends.console.EmailBackend':
+        return settings.DEBUG
+    if settings.EMAIL_BACKEND == 'django.core.mail.backends.smtp.EmailBackend':
+        return bool(settings.EMAIL_HOST and settings.DEFAULT_FROM_EMAIL)
+    return bool(settings.DEFAULT_FROM_EMAIL)
+
+
 class PasswordResetRequestAPIView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -135,7 +145,11 @@ class PasswordResetRequestAPIView(APIView):
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        phone_number = serializer.validated_data['phone_number']
+        data = serializer.validated_data
+        if 'email' in data:
+            return self.request_email_reset(data['email'])
+
+        phone_number = data['phone_number']
 
         development_console = settings.DEBUG and settings.OTP_PROVIDER == 'console'
         if not development_console and (
@@ -177,6 +191,65 @@ class PasswordResetRequestAPIView(APIView):
 
         return Response(response_data, status=status.HTTP_200_OK)
 
+    def request_email_reset(self, email):
+        response_data = {
+            'detail': 'Si cette adresse correspond à un compte, un code de réinitialisation vous sera envoyé.',
+        }
+        if not is_password_reset_email_configured():
+            return Response(
+                {'detail': 'La récupération par e-mail n’est pas encore configurée. Utilisez WhatsApp.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        matching_profiles = list(
+            UserProfile.objects.filter(
+                user__email__iexact=email,
+                user__is_active=True,
+                otp_verified=True,
+            ).select_related('user').order_by('pk')[:2]
+        )
+        if len(matching_profiles) != 1:
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        profile = matching_profiles[0]
+        if not profile.user.has_usable_password():
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        otp_code = OTPRequest.generate_code()
+        try:
+            sent_count = send_mail(
+                'Réinitialisation du mot de passe - E-Paroisse',
+                (
+                    f'Bonjour,\n\nVotre code de réinitialisation est : {otp_code}\n'
+                    'Il expire dans 10 minutes et ne peut être utilisé qu’une seule fois.\n\n'
+                    'Si vous n’avez pas demandé cette réinitialisation, ignorez ce message.'
+                ),
+                settings.DEFAULT_FROM_EMAIL,
+                [profile.user.email],
+                fail_silently=False,
+            )
+        except (SMTPException, OSError):
+            logger.exception('Échec de l’envoi du code de réinitialisation par e-mail.')
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        if sent_count != 1:
+            logger.error('Le code de réinitialisation par e-mail n’a pas été envoyé.')
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        OTPRequest.objects.filter(
+            phone_number=profile.phone_number,
+            purpose='password_reset',
+            used=False,
+        ).update(used=True)
+        OTPRequest.objects.create(
+            phone_number=profile.phone_number,
+            code=otp_code,
+            purpose='password_reset',
+        )
+        if settings.DEBUG and settings.EMAIL_BACKEND == 'django.core.mail.backends.console.EmailBackend':
+            response_data['otp_code'] = otp_code
+        return Response(response_data, status=status.HTTP_200_OK)
+
 
 class PasswordResetConfirmAPIView(APIView):
     authentication_classes = []
@@ -190,18 +263,31 @@ class PasswordResetConfirmAPIView(APIView):
         valid_since = timezone.now() - timezone.timedelta(minutes=10)
 
         with transaction.atomic():
+            if data.get('email'):
+                matching_profiles = list(
+                    UserProfile.objects.select_related('user').filter(
+                        user__email__iexact=data['email'],
+                        user__is_active=True,
+                        otp_verified=True,
+                    ).order_by('pk')[:2]
+                )
+                profile = matching_profiles[0] if len(matching_profiles) == 1 else None
+                phone_number = profile.phone_number if profile else None
+            else:
+                phone_number = data['phone_number']
+                profile = UserProfile.objects.select_related('user').filter(
+                    phone_number=phone_number,
+                    otp_verified=True,
+                    user__is_active=True,
+                ).first()
+
             otp_request = OTPRequest.objects.select_for_update().filter(
-                phone_number=data['phone_number'],
+                phone_number=phone_number,
                 code=data['otp_code'],
                 purpose='password_reset',
                 used=False,
                 created_at__gte=valid_since,
             ).order_by('-created_at').first()
-            profile = UserProfile.objects.select_related('user').filter(
-                phone_number=data['phone_number'],
-                otp_verified=True,
-                user__is_active=True,
-            ).first()
             if otp_request is None or profile is None or not profile.user.has_usable_password():
                 return Response(
                     {'detail': 'Code invalide ou expiré. Demandez un nouveau code.'},
@@ -287,7 +373,9 @@ class RegisterAPIView(APIView):
             user.first_name = first_name
             user.last_name = last_name
             user.set_password(data['password'])
-            user.save(update_fields=['first_name', 'last_name', 'password'])
+            if data.get('email'):
+                user.email = data['email']
+            user.save(update_fields=['first_name', 'last_name', 'password', 'email'])
             profile, _ = UserProfile.objects.get_or_create(
                 user=user,
                 defaults={
@@ -336,7 +424,10 @@ class UserProfileDetail(APIView):
             },
         )
         serializer = UserProfileSerializer(profile)
-        return Response(serializer.data)
+        response_data = serializer.data.copy()
+        response_data['email'] = request.user.email
+        response_data['is_staff'] = request.user.is_staff
+        return Response(response_data)
 
     def put(self, request):
         profile, _ = UserProfile.objects.get_or_create(
@@ -348,6 +439,19 @@ class UserProfileDetail(APIView):
                 'otp_verified': True,
             },
         )
+
+        email_to_save = None
+        if 'email' in request.data:
+            try:
+                email_to_save = serializers.EmailField(allow_blank=True).run_validation(request.data['email'])
+            except serializers.ValidationError as error:
+                return Response({'email': error.detail}, status=status.HTTP_400_BAD_REQUEST)
+            email_to_save = email_to_save.strip().lower()
+            if email_to_save and User.objects.filter(email__iexact=email_to_save).exclude(pk=request.user.pk).exists():
+                return Response(
+                    {'email': 'Cette adresse e-mail est déjà associée à un compte.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         entity_names = request.data.get('parish_entity_names')
         group_name = request.data.get('group_name')
@@ -384,13 +488,19 @@ class UserProfileDetail(APIView):
             profile.save()
             profile.parish_entities.set([group])
 
+        if email_to_save is not None:
+            request.user.email = email_to_save
+            request.user.save(update_fields=['email'])
         profile.first_name = request.data.get('first_name', profile.first_name)
         profile.last_name = request.data.get('last_name', profile.last_name)
         profile.otp_verified = True
         profile.save()
 
         serializer = UserProfileSerializer(profile)
-        return Response(serializer.data)
+        response_data = serializer.data.copy()
+        response_data['email'] = request.user.email
+        response_data['is_staff'] = request.user.is_staff
+        return Response(response_data)
 
 
 class ImageUploadAPIView(APIView):
@@ -679,8 +789,8 @@ class LiturgicalReadingViewSet(viewsets.ReadOnlyModelViewSet):
 
         try:
             fetch_and_cache_reading(day)
-        except Exception:
-            pass
+        except AelfReadingUnavailable:
+            logger.exception('Les lectures AELF du %s ne sont pas disponibles.', day)
         return LiturgicalReading.objects.filter(date=day)
 
 
@@ -957,6 +1067,11 @@ class ParishGroupMessagesAPIView(APIView):
 
     @idempotent
     def post(self, request):
+        if not request.user.is_staff:
+            return Response(
+                {'detail': 'Seuls les administrateurs peuvent envoyer un message aux entités paroissiales.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         profile = UserProfile.objects.get(user=request.user)
         serializer = ParishGroupMessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

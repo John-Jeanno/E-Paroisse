@@ -8,9 +8,12 @@ const API_PORT = process.env.EXPO_PUBLIC_API_PORT ?? '8000';
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 const PRODUCTION_API_URL = 'https://5szq.l.time4vps.cloud:18080/api';
 
+const getBrowserLocation = () =>
+    typeof window !== 'undefined' ? window.location : undefined;
+
 const getApiHost = () => {
-    if (typeof window !== 'undefined' && window.location.hostname) {
-        const browserHost = window.location.hostname;
+    const browserHost = getBrowserLocation()?.hostname;
+    if (browserHost) {
         return browserHost;
     }
 
@@ -39,9 +42,10 @@ const getApiBaseUrl = () => {
         return API_URL;
     }
 
-    if (typeof window !== 'undefined' && window.location.hostname) {
-        if (window.location.protocol === 'https:') {
-            return `${window.location.origin}/api`;
+    const browserLocation = getBrowserLocation();
+    if (browserLocation?.hostname) {
+        if (browserLocation.protocol === 'https:') {
+            return `${browserLocation.origin}/api`;
         }
         return `http://${getApiHost()}:${API_PORT}/api`;
     }

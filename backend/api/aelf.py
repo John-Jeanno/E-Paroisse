@@ -1,10 +1,15 @@
 import html
 import json
-from datetime import date
 from html.parser import HTMLParser
+from http.client import HTTPException
+from urllib.error import URLError
 from urllib.request import urlopen
 
 from .models import LiturgicalReading
+
+
+class AelfReadingUnavailable(Exception):
+    pass
 
 
 class _TextParser(HTMLParser):
@@ -29,16 +34,42 @@ def _plain_text(content):
 
 def fetch_and_cache_reading(day):
     source = f'https://api.aelf.org/v1/messes/{day.isoformat()}/romain'
-    with urlopen(source, timeout=20) as response:
-        payload = json.load(response)
+    try:
+        with urlopen(source, timeout=20) as response:
+            payload = json.load(response)
+    except (
+        URLError,
+        HTTPException,
+        TimeoutError,
+        OSError,
+        UnicodeDecodeError,
+        json.JSONDecodeError,
+    ) as error:
+        raise AelfReadingUnavailable(f'Impossible de récupérer les lectures pour {day}.') from error
 
+    if not isinstance(payload, dict):
+        raise AelfReadingUnavailable(f'Réponse AELF invalide pour le {day}.')
     informations = payload.get('informations', {})
+    masses = payload.get('messes', [])
+    if not isinstance(informations, dict) or not isinstance(masses, list) or not masses:
+        raise AelfReadingUnavailable(f'Réponse AELF invalide pour le {day}.')
     mass = next(
-        (item for item in payload.get('messes', []) if item.get('nom') == 'Messe du jour'),
-        payload.get('messes', [{}])[0],
+        (
+            item for item in masses
+            if isinstance(item, dict) and item.get('nom') == 'Messe du jour'
+        ),
+        masses[0],
     )
+    if not isinstance(mass, dict):
+        raise AelfReadingUnavailable(f'Réponse AELF invalide pour le {day}.')
+    readings = mass.get('lectures', [])
+    if not isinstance(readings, list):
+        raise AelfReadingUnavailable(f'Réponse AELF invalide pour le {day}.')
+
     sections = []
-    for item in mass.get('lectures', []):
+    for item in readings:
+        if not isinstance(item, dict):
+            raise AelfReadingUnavailable(f'Réponse AELF invalide pour le {day}.')
         kind = (item.get('type') or '').replace('_', ' ').title()
         title = (item.get('titre') or '').strip()
         content = _plain_text(item.get('contenu'))

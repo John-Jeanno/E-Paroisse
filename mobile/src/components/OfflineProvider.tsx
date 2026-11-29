@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import apiClient from '../api/apiClient';
+import { getLocalDateKey } from '../api/dateUtils';
 import { getConnectivity, setConnectivity, subscribeConnectivity } from '../api/connectivityState';
 import { getToken, subscribeTokenChanges } from '../api/tokenStorage';
 import {
@@ -42,7 +43,7 @@ async function prefetchOfflineContent(token: string) {
         apiClient.get('/lectures/', config),
         apiClient.get('/lectures/', {
             ...config,
-            params: { date: new Date().toISOString().slice(0, 10) },
+            params: { date: getLocalDateKey(new Date()) },
         }),
         apiClient.get('/messagerie/contacts/', config),
         apiClient.get('/messagerie/entites/', config),

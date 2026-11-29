@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { isAxiosError } from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
@@ -40,6 +41,19 @@ const profileLabel = (profile: MessagingProfile) =>
     `${profile.first_name} ${profile.last_name}`.trim() || profile.group_name || 'Paroissien';
 const opponentLabel = (opponent: QuizOpponent) =>
     `${opponent.first_name} ${opponent.last_name}`.trim() || 'Paroissien';
+
+function getQuizStartError(error: unknown) {
+    if (isAxiosError<{ detail?: unknown }>(error)) {
+        const detail = error.response?.data?.detail;
+        if (typeof detail === 'string') return detail;
+        if (error.response?.status === 500) {
+            return 'Le serveur a rencontré une erreur au démarrage du jeu. Réessayez plus tard.';
+        }
+    }
+    if (error instanceof Error && !isAxiosError(error)) return error.message;
+    return 'Impossible de démarrer le jeu. Vérifiez votre connexion puis réessayez.';
+}
+
 const SAVED_SESSION_KEY = 'spiritualQuizSavedSession';
 const SAVED_SESSION_MODE_KEY = 'spiritualQuizSavedSessionMode';
 
@@ -464,11 +478,10 @@ export default function SpiritualGameScreen() {
                 setError('Partie hors ligne : vos réponses sont enregistrées sur cet appareil et le résultat sera synchronisé à la reconnexion.');
             }
         } catch (caughtError: unknown) {
-            setError(voice && caughtError instanceof Error
-                ? caughtError.message
-                : voice
-                    ? 'Impossible de démarrer le mode audio. Vérifiez les autorisations audio et votre connexion, puis réessayez.'
-                    : 'Impossible de démarrer le jeu. Connectez-vous puis réessayez.');
+            const message = getQuizStartError(caughtError);
+            setError(voice && !(caughtError instanceof Error && isAxiosError(caughtError))
+                ? `Impossible de démarrer le mode audio. ${message}`
+                : message);
             setSpeechFailed(voice);
         } finally {
             setBusy(false);

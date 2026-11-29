@@ -286,25 +286,45 @@ class VerifyOTPSerializer(serializers.Serializer):
 class PasswordResetRequestSerializer(serializers.Serializer):
     phone_number = serializers.CharField(max_length=20, required=False)
     phone = serializers.CharField(max_length=20, required=False)
+    email = serializers.EmailField(required=False)
 
     def validate(self, data):
         phone_number = data.get('phone_number') or data.get('phone')
-        if not phone_number:
-            raise serializers.ValidationError({'phone_number': 'Ce champ est obligatoire.'})
-        data['phone_number'] = phone_number.strip()
+        email = data.get('email')
+        if bool(phone_number) == bool(email):
+            raise serializers.ValidationError(
+                'Renseignez soit le numéro de téléphone, soit l’adresse e-mail.'
+            )
+        if email:
+            data['email'] = email.strip().lower()
+        else:
+            data['phone_number'] = phone_number.strip()
         return data
 
 
 class PasswordResetConfirmSerializer(serializers.Serializer):
-    phone_number = serializers.CharField(max_length=20)
+    phone_number = serializers.CharField(max_length=20, required=False)
+    email = serializers.EmailField(required=False)
     otp_code = serializers.RegexField(r'^\d{6}$')
     new_password = serializers.CharField(write_only=True, min_length=6)
+
+    def validate(self, data):
+        if bool(data.get('phone_number')) == bool(data.get('email')):
+            raise serializers.ValidationError(
+                'Renseignez soit le numéro de téléphone, soit l’adresse e-mail.'
+            )
+        if data.get('phone_number'):
+            data['phone_number'] = data['phone_number'].strip()
+        if data.get('email'):
+            data['email'] = data['email'].strip().lower()
+        return data
 
 
 class RegisterSerializer(serializers.Serializer):
     first_name = serializers.CharField(max_length=100)
     last_name = serializers.CharField(max_length=100)
     phone_number = serializers.CharField(max_length=20)
+    email = serializers.EmailField(required=False, allow_blank=True)
     group_name = serializers.CharField(max_length=100, required=False)
     parish_entity_names = serializers.ListField(
         child=serializers.CharField(max_length=100, allow_blank=False),
@@ -329,6 +349,14 @@ class RegisterSerializer(serializers.Serializer):
                 'parish_entity_names': 'Sélectionnez au moins une entité paroissiale.'
             })
         data['parish_entity_names'] = normalized_names
+        email = data.get('email', '').strip().lower()
+        if email and User.objects.filter(email__iexact=email).exclude(
+            username=data['phone_number']
+        ).exists():
+            raise serializers.ValidationError({
+                'email': 'Cette adresse e-mail est déjà associée à un compte.'
+            })
+        data['email'] = email
         return data
 
     def validate_phone_number(self, value):

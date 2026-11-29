@@ -71,14 +71,39 @@ npx expo start
 
 Les builds natifs de production utilisent l'API HTTPS de la paroisse. En développement, Expo continue d'utiliser l'hôte local du serveur. Le site installable (PWA) est publié sur `https://5szq.l.time4vps.cloud:18080/` et utilise la même API.
 
-Pour générer un APK Android arm64 de test :
+### Publication Android sur Google Play
+
+Google Play attend un Android App Bundle (`.aab`) signé par une clé d'envoi. La clé privée et son mot de passe ne doivent jamais être ajoutés au dépôt.
 
 ```bash
-cd mobile/android
-./gradlew -PreactNativeArchitectures=arm64-v8a assembleRelease
+mkdir -p "$HOME/.android"
+keytool -genkeypair -v -storetype PKCS12 \
+  -keystore "$HOME/.android/paroisse-nda-upload.jks" \
+  -alias paroisse-nda-upload -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-Le fichier est généré dans `mobile/android/app/build/outputs/apk/release/app-release.apk`. La configuration actuelle signe les builds Android avec la clé debug : cet APK convient au test et à l'installation manuelle, mais pas à une publication ou une mise à jour Play Store. Une version native iOS doit être signée avec le compte Apple et le profil de provisionnement de l'application avant de pouvoir être installée sur un iPhone ou publiée.
+Saisissez un mot de passe robuste lorsque `keytool` le demande et conservez le fichier ainsi que le mot de passe dans un emplacement sûr. Avec le format PKCS12 utilisé ici, réutilisez le même mot de passe pour le keystore et la clé. Créez ensuite `mobile/android/keystore.properties` (fichier local ignoré par Git) avec les valeurs suivantes :
+
+```properties
+RELEASE_STORE_FILE=~/.android/paroisse-nda-upload.jks
+RELEASE_STORE_PASSWORD=remplacer-par-le-mot-de-passe-du-keystore
+RELEASE_KEY_ALIAS=paroisse-nda-upload
+RELEASE_KEY_PASSWORD=remplacer-par-le-mot-de-passe-de-la-cle
+```
+
+Remplacez les deux valeurs de mot de passe par le secret choisi, puis limitez l'accès aux fichiers sensibles et générez le bundle :
+
+```bash
+chmod 600 "$HOME/.android/paroisse-nda-upload.jks" mobile/android/keystore.properties
+export JAVA_HOME=$(/usr/libexec/java_home -v 17)
+export PATH="$JAVA_HOME/bin:$PATH"
+cd mobile/android
+./gradlew :app:bundleRelease
+```
+
+Le fichier `.aab` est généré dans `mobile/android/app/build/outputs/bundle/release/app-release.aab`. Importez-le dans le canal de test interne et inscrivez-vous à Play App Signing pour que Google gère la clé de signature de l'application. La clé d'envoi locale restera nécessaire pour les futurs téléversements. Ne téléversez jamais un APK signé avec la clé debug.
+
+Une version native iOS doit être signée avec le compte Apple et le profil de provisionnement de l'application avant de pouvoir être installée sur un iPhone ou publiée.
 
 ### Simulation locale sans mobile
 

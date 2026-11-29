@@ -67,6 +67,21 @@ react {
  * Set this to true in release builds to optimize the app using [R8](https://developer.android.com/topic/performance/app-optimization/enable-app-optimization).
  */
 def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBuilds') ?: false).toBoolean()
+def releaseSigningProperties = new Properties()
+def releaseSigningPropertiesFile = rootProject.file("keystore.properties")
+if (releaseSigningPropertiesFile.exists()) {
+    releaseSigningPropertiesFile.withInputStream { releaseSigningProperties.load(it) }
+}
+def releaseSigningProperty = { String name ->
+    releaseSigningProperties.getProperty(name) ?: findProperty(name)?.toString()
+}
+def releaseStoreFilePath = releaseSigningProperty("RELEASE_STORE_FILE")
+def releaseStoreFile = releaseStoreFilePath
+    ? file(releaseStoreFilePath.replaceFirst('^~(?=/|$)', System.getProperty("user.home")))
+    : null
+def releaseStorePassword = releaseSigningProperty("RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = releaseSigningProperty("RELEASE_KEY_ALIAS")
+def releaseKeyPassword = releaseSigningProperty("RELEASE_KEY_PASSWORD")
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -92,8 +107,8 @@ android {
         applicationId 'com.eparoisse.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0.0"
+        versionCode 3
+        versionName "1.0.2"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -104,15 +119,19 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        release {
+            if (releaseStoreFile) storeFile releaseStoreFile
+            if (releaseStorePassword) storePassword releaseStorePassword
+            if (releaseKeyAlias) keyAlias releaseKeyAlias
+            if (releaseKeyPassword) keyPassword releaseKeyPassword
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
@@ -129,6 +148,32 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+}
+
+tasks.register("validateReleaseSigning") {
+    doLast {
+        def propertyNames = [
+            "RELEASE_STORE_FILE",
+            "RELEASE_STORE_PASSWORD",
+            "RELEASE_KEY_ALIAS",
+            "RELEASE_KEY_PASSWORD",
+        ]
+        def missingProperties = propertyNames.findAll { !releaseSigningProperty(it) }
+        if (missingProperties) {
+            throw new GradleException(
+                "Configure ${missingProperties.join(', ')} in mobile/android/keystore.properties before building a release."
+            )
+        }
+        if (!releaseStoreFile.isFile()) {
+            throw new GradleException("The release keystore does not exist: ${releaseStoreFile}")
+        }
+    }
+}
+
+tasks.configureEach {
+    if (name == "bundleRelease" || name == "assembleRelease") {
+        dependsOn("validateReleaseSigning")
     }
 }
 

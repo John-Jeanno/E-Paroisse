@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import apiClient from '../api/apiClient';
+import { getLocalDateKey } from '../api/dateUtils';
 import { getCachedJson, setCachedJson } from '../api/cacheService';
 import { useTheme } from '../theme/LiturgicalTheme';
 import useResponsiveLayout from '../hooks/useResponsiveLayout';
@@ -24,7 +25,7 @@ export default function LiturgieScreen() {
 
     useEffect(() => {
         const loadLectures = async () => {
-            const dateKey = selectedDate.toISOString().slice(0, 10);
+            const dateKey = getLocalDateKey(selectedDate);
             const cacheKey = `liturgie-${dateKey}`;
             const cached = await getCachedJson<LiturgicalReading[]>(cacheKey);
             if (cached) {
@@ -66,7 +67,7 @@ export default function LiturgieScreen() {
                     React.createElement('input', {
                         'aria-label': 'Choisir la date des lectures',
                         type: 'date',
-                        value: pendingDate.toISOString().slice(0, 10),
+                        value: getLocalDateKey(pendingDate),
                         style: styles.dateInput,
                         onChange: (event: { target: { value: string } }) => {
                             const date = new Date(`${event.target.value}T12:00:00`);

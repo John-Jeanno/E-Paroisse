@@ -53,8 +53,10 @@ python manage.py test
 
 Notes:
 
-- Pour les notifications de nouvelles `MassRequest`, configurez `EMAIL_BACKEND` et `DEFAULT_FROM_EMAIL`. Le signal tente d'envoyer un email aux utilisateurs `is_staff` ayant une adresse email, sinon utilise `mail_admins`.
-- En développement, utilisez `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` pour afficher les emails dans la console.
+- Configurez `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` (ou `EMAIL_USE_SSL`) et `DEFAULT_FROM_EMAIL` pour activer la récupération de mot de passe par e-mail et les notifications de nouvelles `MassRequest`. Le signal tente d'envoyer un email aux utilisateurs `is_staff` ayant une adresse e-mail, sinon utilise `mail_admins`.
+- Pour Gmail/Google Workspace, utilisez `smtp.gmail.com`, le port `587` et TLS. Si votre compte l’autorise, créez un mot de passe d’application pour `EMAIL_HOST_PASSWORD` plutôt que d’utiliser le mot de passe habituel. Avec Workspace, un relais SMTP autorisé par l’administrateur peut aussi être nécessaire.
+- L’adresse e-mail est facultative à l’inscription et peut aussi être ajoutée dans **Mon profil**. Les comptes sans adresse associée peuvent toujours récupérer leur mot de passe par WhatsApp.
+- En développement, utilisez `EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend` pour afficher les codes de récupération et les autres e-mails dans la console.
 - Sauvegardez ensemble la base de données et `PRIVATE_DOCUMENT_ROOT` : la base contient les références aux fichiers GED stockés séparément.
 - Les pièces GED ne sont pas publiées sous `MEDIA_URL`. Leur téléchargement passe par l'administration avec authentification et vérification de permissions.
 - Pour le rôle secrétariat, attribuez les permissions de consultation/création/modification des documents et modèles. Pour le rôle prêtre valideur, ajoutez `Can validate and archive parish documents`; pour les dossiers finances, sacramentels et personnel, ajoutez `Can view confidential parish documents`.
@@ -127,6 +129,31 @@ Le fichier `docker-compose.yml` déploie le site Expo web et l'API Django sur un
 5. Vérifier `docker compose ps`, les journaux, l'API `/api/annonces/` et l'administration `/admin/` via HTTPS. Le renouvellement automatique du certificat doit recharger Nginx.
 
 Sur ce VPS, installer un hook Certbot deploy qui recharge le seul Nginx de cette application lorsque le certificat de `5szq.l.time4vps.cloud` est renouvelé; ne pas modifier le reverse proxy partagé des autres applications.
+
+### Suppression de compte et Play Console
+
+Après déploiement, la page publique de demande de suppression sera disponible à
+`https://5szq.l.time4vps.cloud:18080/account-deletion/`. L’application propose
+aussi la suppression après confirmation du mot de passe dans le profil. Le
+backend supprime les données personnelles liées au compte et dissocie les
+documents paroissiaux officiels qui doivent être conservés.
+
+Avant de publier cette URL dans Google Play Console, vérifier sur le VPS que la
+rotation effective des sauvegardes expire toutes les copies contenant les
+données supprimées dans un délai maximal de 30 jours. Cette durée n’est pas
+configurée par le code de l’application; ne pas publier la page tant que cette
+vérification opérationnelle n’est pas faite. Le contrôle du 18 novembre 2026
+n’a trouvé aucune tâche cron ou timer système de sauvegarde E-Paroisse; la
+rétention d’éventuels snapshots gérés par l’hébergeur reste à confirmer.
+
+### Politique de confidentialité
+
+La page publique bilingue est disponible à
+`https://5szq.l.time4vps.cloud:18080/privacy-policy/` et son contenu est défini
+dans `mobile/public/privacy-policy/index.html`. Le lien est affiché sur les
+écrans de connexion et de profil. Un déploiement Web met à jour le site et la
+PWA, mais pas les applications Android/iOS déjà installées; un nouveau build
+natif et sa distribution sont nécessaires pour y faire apparaître le lien.
 
 Accès sécurisé : `https://5szq.l.time4vps.cloud:18080/`. Le port hôte `18080` parle TLS; utilisez bien `https://`, et non `http://`. Les ports `80`, `443` et `18081` utilisés par d'autres applications ne sont pas modifiés. HSTS n'est volontairement pas activé, car ce nom d'hôte est partagé sur le VPS et HSTS affecterait l'ensemble du nom, pas seulement ce port.
 

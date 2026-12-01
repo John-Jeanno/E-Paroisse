@@ -209,7 +209,7 @@ export default function AppNavigator() {
                                 flexShrink: 1,
                             }}
                         >
-                            Paroisse NDA
+                            Paroisse NDA - Ouakam
                         </Text>
                     </View>
                 ),

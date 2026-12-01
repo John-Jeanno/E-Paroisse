@@ -129,6 +129,23 @@ Cette commande produit un APK pour les téléphones Android ARM64. Pour inclure
 les architectures d’émulateur et les appareils Android 32 bits, retirez
 `-PreactNativeArchitectures=arm64-v8a`. Le SDK Android doit également être
 installé et configuré pour produire un APK.
+Le projet cible Android 16 (API 36) et accepte le redimensionnement et
+l’orientation libre pour les tablettes et appareils pliables.
+
+Pour un bundle de production Google Play, configurez d’abord la signature
+release dans `android/keystore.properties`, puis lancez :
+
+```bash
+./gradlew bundleRelease
+```
+
+Avant chaque nouvelle publication Android, incrémentez `android.versionCode`
+et `version` dans `app.json`, ainsi que `versionCode` et `versionName` dans
+`android/app/build.gradle`. Gardez les valeurs cohérentes.
+
+Le build release active R8 (minification et suppression des ressources).
+Le bundle `.aab` est généré dans
+`android/app/build/outputs/bundle/release/`.
 Pour une installation sur iPhone, un build signé avec le profil de signature
 Xcode de l’équipe est requis.
 
@@ -165,7 +182,7 @@ natif aux appareils.
 ## 📝 Configuration
 
 ### Dépendances Installées ✅
-- Expo SDK 57 (`expo@~57.0.32`)
+- Expo SDK 57 (`expo@~57.0.34`)
 - React and React Native versions aligned with SDK 57 via `npx expo install --fix`
 - `expo-constants` déclaré directement pour les imports de l’application
 - react-dom@19.2.3 (web)

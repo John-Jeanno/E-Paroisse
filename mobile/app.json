@@ -2,18 +2,13 @@
   "expo": {
     "name": "Paroisse NDA",
     "slug": "e-paroisse",
-    "version": "1.0.2",
+    "version": "1.0.4",
     "platforms": [
       "ios",
       "android",
       "web"
     ],
     "icon": "./assets/app-icon.png",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#F7F5F0"
-    },
     "web": {
       "name": "Paroisse NDA",
       "shortName": "Paroisse NDA",
@@ -22,10 +17,10 @@
       "themeColor": "#17324D",
       "backgroundColor": "#F7F5F0"
     },
-    "orientation": "portrait",
+    "orientation": "default",
     "android": {
       "package": "com.eparoisse.mobile",
-      "label": "Paroisse NDA",
+      "versionCode": 5,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#F7F5F0"

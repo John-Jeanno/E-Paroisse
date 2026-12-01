@@ -29,7 +29,8 @@ type Profile = {
 export default function HomeScreen({ navigation }: Props) {
     const theme = useTheme();
     const responsive = useResponsiveLayout();
-    const { isDesktop, contentMaxWidth, horizontalPadding } = responsive;
+    const { width, isDesktop, contentMaxWidth, horizontalPadding } = responsive;
+    const iconCardBasis = width < 375 ? '48%' : '31.5%';
     const [profile, setProfile] = useState<Profile | null>(null);
     const [announcements, setAnnouncements] = useState<Announcement[]>([]);
     const [feedHasMore, setFeedHasMore] = useState(true);
@@ -191,26 +192,26 @@ export default function HomeScreen({ navigation }: Props) {
                     <View style={styles.section}>
                     <Text style={[styles.sectionTitle, { color: theme.primary }]}>Mon espace</Text>
                     <View style={styles.buttonRowLarge}>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Profil')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Profil')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>Profil</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('MassRequests')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('MassRequests')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>Mes demandes</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('RequestMass')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('RequestMass')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>Demander une messe</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Catechese')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Catechese')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>📖 Catéchèse</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('SpiritualGame')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('SpiritualGame')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>🎮 Jeux spirituels</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('MassSchedule')}>
+                        <TouchableOpacity style={[styles.iconCard, { width: iconCardBasis, backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('MassSchedule')}>
                             <Text style={[styles.iconCardTitle, { color: theme.text }]}>Horaires de messe</Text>
                         </TouchableOpacity>
-                        <TouchableOpacity style={[styles.iconCard, { backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Donations')}>
-                            <Text style={[styles.iconCardTitle, { color: theme.text }]}>Dons · Wave · Orange Money</Text>
+                        <TouchableOpacity style={[styles.iconCard, { width: '100%', backgroundColor: theme.card, borderColor: theme.accent }]} onPress={() => navigation.navigate('Donations')}>
+                            <Text style={[styles.iconCardTitle, { color: theme.text }]}>Dons • Wave • Orange Money</Text>
                         </TouchableOpacity>
                     </View>
                     <TouchableOpacity style={[styles.messagingButton, { backgroundColor: theme.primary }]} onPress={() => navigation.navigate('Messaging')}>
@@ -489,14 +490,13 @@ const styles = StyleSheet.create({
         flexWrap: 'wrap',
     },
     iconCard: {
-        flex: 1,
-        minWidth: 100,
+        flexGrow: 0,
+        flexShrink: 0,
         borderRadius: 18,
         borderWidth: 1,
         padding: 18,
         justifyContent: 'center',
         alignItems: 'center',
-        marginRight: 10,
         marginBottom: 12,
     },
     iconCardTitle: {
